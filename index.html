@@ -853,31 +853,56 @@
 
             /**
              * Send the RSVP to the Google Apps Script web app (if configured).
-             * Resolves with the parsed response, or null if no endpoint is set.
+             * Uses a hidden-iframe form POST to avoid CORS restrictions —
+             * Apps Script does not send Access-Control-Allow-Origin headers,
+             * so a direct fetch() would be blocked by the browser.
+             * Resolves after the POST has been dispatched (fire-and-forget).
              */
-            async function sendToBackend(reg) {
-                if (!RSVP_ENDPOINT) return null;
+            function sendToBackend(reg) {
+                if (!RSVP_ENDPOINT) return Promise.resolve(null);
 
-                const payload = JSON.stringify({
-                    fullName: reg.fullName,
-                    company: reg.company,
-                    email: reg.email,
-                    appointmentTime: reg.appointmentTime,
-                    servicePreference: reg.servicePreference,
-                    bringingGuest: reg.bringingGuest,
-                    guestName: reg.guestName,
-                    guestCompany: reg.guestCompany,
-                    guestService: reg.guestService
-                });
+                return new Promise((resolve) => {
+                    const iframe = document.createElement('iframe');
+                    iframe.style.display = 'none';
+                    iframe.name = 'rsvpBackendFrame_' + Date.now();
+                    document.body.appendChild(iframe);
 
-                const resp = await fetch(RSVP_ENDPOINT, {
-                    method: 'POST',
-                    // 'text/plain' avoids a CORS preflight so Apps Script
-                    // can read the body even without custom headers.
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: payload
+                    const f = document.createElement('form');
+                    f.action = RSVP_ENDPOINT;
+                    f.method = 'POST';
+                    f.target = iframe.name;
+
+                    const payload = JSON.stringify({
+                        fullName: reg.fullName,
+                        company: reg.company,
+                        email: reg.email,
+                        appointmentTime: reg.appointmentTime,
+                        servicePreference: reg.servicePreference,
+                        bringingGuest: reg.bringingGuest,
+                        guestName: reg.guestName,
+                        guestCompany: reg.guestCompany,
+                        guestService: reg.guestService
+                    });
+
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'body';
+                    input.value = payload;
+                    f.appendChild(input);
+
+                    document.body.appendChild(f);
+
+                    // Give the browser a tick to register the form, then submit
+                    setTimeout(() => {
+                        f.submit();
+                        // Clean up after a short delay
+                        setTimeout(() => {
+                            iframe.remove();
+                            f.remove();
+                        }, 5000);
+                        resolve({ ok: true, ref: reg.refCode, message: 'RSVP dispatched' });
+                    }, 100);
                 });
-                return await resp.json();
             }
 
             /**
